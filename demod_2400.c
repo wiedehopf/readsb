@@ -257,6 +257,71 @@ static void score_phase(int try_phase, uint16_t *pa, unsigned char **bestmsg, in
     }
 }
 
+// packs 8 bytes into 1 byte: byte b[i] becomes bit i
+// each byte must be 0 or 1
+static inline __attribute__((always_inline)) uint64_t pack8(const uint8_t *b) {
+    uint64_t x;
+    memcpy(&x, b, 8);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    x = __builtin_bswap64(x); // byte b[0] must be the low byte of x
+#endif
+    // bit 8 * i of x is b[i], and bit 56 - 7 * i of mul is 1
+    // their product puts b[i] at bit 56 + i
+    // each other product goes to a bit below 56 or above 63
+    // because all the products go to different bits, no carry occurs
+    // the shift by 56 gives b[0] to b[7] as bits 0 to 7
+    const uint64_t mul = 1ULL << 56 | 1ULL << 49 | 1ULL << 42 | 1ULL << 35
+                       | 1ULL << 28 | 1ULL << 21 | 1ULL << 14 | 1ULL << 7; // 0x0102040810204080
+    return (x * mul) >> 56;
+}
+
+// calculates the cheap preamble pre-check of demodulate2400() for each start position of m
+// the calculation uses no branches
+// bit k of word w is 1 if position 64 * w + k passes the pre-check
+// on noise, each of the 3 comparisons is true for approximately 45% of the positions
+// as branches, these comparisons cause approximately 0.7 mispredictions for each position
+static const uint64_t *precheck_mask(const uint16_t *m, uint32_t mlen) {
+    // a static buffer is safe because only the demodulator thread calls this function
+    static uint64_t *mask;
+    static uint32_t maskWords;
+    // precheck_window() reads words 0 to mlen / 64 + 1, and this calculation of nwords cannot overflow
+    // the last word starts a maximum of 64 positions after mlen
+    // its last position reads samples up to 63 + 15 positions after the start of that word
+    // because of this, the fill reads samples up to m[mlen + 142], in the trailing samples
+    uint32_t nwords = mlen / 64 + 2;
+    if (!mask || nwords > maskWords) {
+        free(mask);
+        mask = cmalloc(nwords * sizeof(uint64_t));
+        if (!mask) {
+            return NULL;
+        }
+        maskWords = nwords;
+    }
+    for (uint32_t w = 0; w < nwords; w++) {
+        const uint16_t *p = m + 64 * w;
+        // keep the comparisons in a loop of their own
+        // if the loop also packs the bits, gcc does not vectorize it
+        uint8_t pass[64];
+        for (uint32_t j = 0; j < 64; j++) {
+            pass[j] = (p[j + 1] > p[j + 7]) & (p[j + 12] > p[j + 14]) & (p[j + 12] > p[j + 15]);
+        }
+        uint64_t bits = 0;
+        for (uint32_t k = 0; k < 8; k++) {
+            bits |= pack8(pass + 8 * k) << (8 * k);
+        }
+        mask[w] = bits;
+    }
+    return mask;
+}
+
+// gives bits idx to idx + 9 of the mask as bits 0 to 9
+static inline __attribute__((always_inline)) uint32_t precheck_window(const uint64_t *mask, uint32_t idx) {
+    uint32_t w = idx / 64, b = idx % 64;
+    // (x << 1) << (63 - b) is equal to x << (64 - b)
+    // for b == 0, it gives 0, but C does not define x << 64
+    return ((mask[w] >> b) | ((mask[w + 1] << 1) << (63 - b))) & ((1u << 10) - 1);
+}
+
 //
 // Given 'mlen' magnitude samples in 'm', sampled at 2.4MHz,
 // try to demodulate some Mode S messages.
@@ -297,6 +362,11 @@ void demodulate2400(struct mag_buf *mag) {
     const uint32_t noiseLowThreshold = Modes.noiseLowThreshold * Modes.noiseLowThreshold * statsWindow;
     const uint32_t noiseHighThreshold = Modes.noiseHighThreshold * Modes.noiseHighThreshold * statsWindow;
 
+    const uint64_t *premask = precheck_mask(m, mlen);
+    if (!premask) {
+        return;
+    }
+
     for (; pa < stop; pa++) {
         int32_t pa_mag, base_noise, ref_level;
         int msglen;
@@ -313,11 +383,6 @@ void demodulate2400(struct mag_buf *mag) {
         // phase 6: 0/4\2 2/4\0 0 0 0 2/4\0/5\1 0 0 0 0 0 0 X2
         // phase 7: 0/3 3\1/5\0 0 0 0 1/5\0/4\2 0 0 0 0 0 0 X3
 
-        // do a pre-check to reduce CPU usage
-        // some silly unrolling that cuts CPU cycles
-        // due to plenty room in the message buffer for decoding
-        // we can with pa go beyond stop without a buffer overrun ...
-
         if (Modes.autoGain && pa >= statsProgress) {
             uint32_t magSum = 0;
             for (uint32_t i = 0; i < statsWindow; i++) {
@@ -330,21 +395,17 @@ void demodulate2400(struct mag_buf *mag) {
             statsProgress = pa + statsWindow;
         }
 
-        if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
-        pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
-        pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
-        pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
-        pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
-        pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
-        pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
-        pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
-        pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
-        pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
+        // go to the first position from pa to pa + 9 that passes the pre-check
+        // if no position passes, go forward 10 positions: 9 here and 1 with the pa++ of the loop
+        uint32_t window = precheck_window(premask, pa - m);
+        if (!window) {
+            pa += 9;
+            continue;
+        }
+        pa += __builtin_ctz(window);
 
-        continue;
-
-after_pre:
-        // ... but we must NOT decode if have ran past stop
+        // the jump can move pa to stop or after it
+        // do not decode at these positions
         if (!(pa < stop))
             continue;
 
