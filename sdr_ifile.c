@@ -172,6 +172,7 @@ void ifileRun() {
         return;
 
     int eof = 0;
+    int readError = 0;
     struct timespec next_buffer_delivery;
 
     struct timespec thread_cpu;
@@ -226,6 +227,7 @@ void ifileRun() {
             if (nread <= 0) {
                 if (nread < 0) {
                     fprintf(stderr, "ifile: error reading input file: %s\n", strerror(errno));
+                    readError = 1;
                 }
                 // Done.
                 eof = 1;
@@ -266,7 +268,7 @@ void ifileRun() {
         threadTimedWait(&Threads.reader, &ts, 50);
     }
 
-    setExit(1);
+    setExit(readError ? 2 : 1);
     unlockReader();
 }
 
