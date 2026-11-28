@@ -257,6 +257,57 @@ static void score_phase(int try_phase, uint16_t *pa, unsigned char **bestmsg, in
     }
 }
 
+// pack 8 bytes of 0 or 1 into one byte, b[i] -> bit i
+static inline __attribute__((always_inline)) uint64_t pack8(const uint8_t *b) {
+    uint64_t x;
+    memcpy(&x, b, 8);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    x = __builtin_bswap64(x); // b[0] must be the low byte
+#endif
+    // moves b[i] to bit 56 + i, the partial products don't overlap so nothing carries
+    return (x * 0x0102040810204080ULL) >> 56;
+}
+
+// sets bit k of word w when start position 64 * w + k passes the cheap preamble pre-check,
+// without branches: on noise each of its 3 comparisons is true ~45% of the time, which as
+// branches costs ~0.7 mispredicts per position
+static const uint64_t *precheck_mask(const uint16_t *m, uint32_t mlen) {
+    // only the demodulator thread gets here
+    static uint64_t *mask;
+    static uint32_t maskWords;
+    // precheck_window() reads up to word mlen / 64 + 1; filling the mask that far reads
+    // up to m[mlen + 142], within the trailing samples
+    uint32_t nwords = mlen / 64 + 2;
+    if (!mask || nwords > maskWords) {
+        free(mask);
+        mask = cmalloc(nwords * sizeof(uint64_t));
+        if (!mask) {
+            return NULL;
+        }
+        maskWords = nwords;
+    }
+    for (uint32_t w = 0; w < nwords; w++) {
+        const uint16_t *p = m + 64 * w;
+        uint8_t pass[64]; // separate from the packing: gcc only vectorizes the comparisons on their own
+        for (uint32_t j = 0; j < 64; j++) {
+            pass[j] = (p[j + 1] > p[j + 7]) & (p[j + 12] > p[j + 14]) & (p[j + 12] > p[j + 15]);
+        }
+        uint64_t bits = 0;
+        for (uint32_t k = 0; k < 8; k++) {
+            bits |= pack8(pass + 8 * k) << (8 * k);
+        }
+        mask[w] = bits;
+    }
+    return mask;
+}
+
+// bits idx .. idx + 9 of the mask
+static inline __attribute__((always_inline)) uint32_t precheck_window(const uint64_t *mask, uint32_t idx) {
+    uint32_t w = idx / 64, b = idx % 64;
+    // (x << 1) << (63 - b) is x << (64 - b) without the undefined shift by 64 for b == 0
+    return ((mask[w] >> b) | ((mask[w + 1] << 1) << (63 - b))) & 0x3FF;
+}
+
 //
 // Given 'mlen' magnitude samples in 'm', sampled at 2.4MHz,
 // try to demodulate some Mode S messages.
@@ -297,45 +348,10 @@ void demodulate2400(struct mag_buf *mag) {
     const uint32_t noiseLowThreshold = Modes.noiseLowThreshold * Modes.noiseLowThreshold * statsWindow;
     const uint32_t noiseHighThreshold = Modes.noiseHighThreshold * Modes.noiseHighThreshold * statsWindow;
 
-    // Evaluate the cheap preamble pre-check for every start position up front, as a bitmask
-    // and without branches. On noise it passes for ~1 in 7 positions at random, so testing it
-    // with a branch per position mispredicts most of the time.
-    // The scan below looks at up to 10 positions from any pa < stop (it may run past stop,
-    // the trailing samples make that safe), so positions up to mlen + 9 are needed.
-    // One spare word at the end: the scan always reads the word after the current one.
-    static uint64_t *premask;
-    static uint32_t premaskWords;
-    uint32_t nwords = (mlen + 10 + 63) / 64;
-    if (nwords + 1 > premaskWords) {
-        free(premask);
-        premask = cmalloc((nwords + 1) * sizeof(uint64_t));
-        if (!premask) {
-            // cmalloc() has already scheduled the exit, skip this buffer
-            premaskWords = 0;
-            return;
-        }
-        premaskWords = nwords + 1;
+    const uint64_t *premask = precheck_mask(m, mlen);
+    if (!premask) {
+        return;
     }
-    for (uint32_t w = 0; w < nwords; w++) {
-        const uint16_t *p = m + w * 64;
-        // fixed trip count and no loop-carried state, so compilers vectorize this even at -O2
-        uint8_t pass[64];
-        for (uint32_t j = 0; j < 64; j++) {
-            pass[j] = (p[j + 1] > p[j + 7]) & (p[j + 12] > p[j + 14]) & (p[j + 12] > p[j + 15]);
-        }
-        // pack 8 bytes of 0/1 into 8 bits, byte i -> bit i (needs byte i in the low end of the load)
-        uint64_t bits = 0;
-        for (uint32_t k = 0; k < 8; k++) {
-            uint64_t eight;
-            memcpy(&eight, pass + 8 * k, 8);
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
-            eight = __builtin_bswap64(eight);
-#endif
-            bits |= ((eight * 0x0102040810204080ULL) >> 56) << (8 * k);
-        }
-        premask[w] = bits;
-    }
-    premask[nwords] = 0;
 
     for (; pa < stop; pa++) {
         int32_t pa_mag, base_noise, ref_level;
@@ -365,24 +381,15 @@ void demodulate2400(struct mag_buf *mag) {
             statsProgress = pa + statsWindow;
         }
 
-        // Go to the first passing position among pa .. pa + 9, or, if none passes,
-        // move on by 10 (9 here plus the loop's pa++).
-        {
-            uint32_t idx = pa - m;
-            uint32_t b = idx & 63;
-            // bits b .. b + 9, continuing into the next word; (x << 1) << (63 - b) is x << (64 - b)
-            // without the undefined shift by 64 when b == 0
-            uint64_t window = (premask[idx >> 6] >> b) | ((premask[(idx >> 6) + 1] << 1) << (63 - b));
-            window &= 0x3FF;
-            if (!window) {
-                pa += 9;
-                continue;
-            }
-            pa += __builtin_ctzll(window);
+        // jump to the first passing position in pa .. pa + 9, or skip all 10 (9 here + the loop's pa++)
+        uint32_t window = precheck_window(premask, pa - m);
+        if (!window) {
+            pa += 9;
+            continue;
         }
+        pa += __builtin_ctz(window);
 
-
-        // ... but we must NOT decode if have ran past stop
+        // the jump can take pa past stop, don't decode there
         if (!(pa < stop))
             continue;
 
