@@ -362,9 +362,17 @@ void demodulate2400(struct mag_buf *mag) {
     const uint32_t noiseLowThreshold = Modes.noiseLowThreshold * Modes.noiseLowThreshold * statsWindow;
     const uint32_t noiseHighThreshold = Modes.noiseHighThreshold * Modes.noiseHighThreshold * statsWindow;
 
-    const uint64_t *premask = precheck_mask(m, mlen);
-    if (!premask) {
-        return;
+    // let's have the old slower code in here
+    // it should do the same as the fancy new method
+    // with vector extensions the complicated method is a lot faster
+    int fastAndComplicated = 1;
+
+    const uint64_t *premask;
+    if (fastAndComplicated) {
+        premask = precheck_mask(m, mlen);
+        if (!premask) {
+            return;
+        }
     }
 
     for (; pa < stop; pa++) {
@@ -395,14 +403,30 @@ void demodulate2400(struct mag_buf *mag) {
             statsProgress = pa + statsWindow;
         }
 
-        // go to the first position from pa to pa + 9 that passes the pre-check
-        // if no position passes, go forward 10 positions: 9 here and 1 with the pa++ of the loop
-        uint32_t window = precheck_window(premask, pa - m);
-        if (!window) {
-            pa += 9;
+        if (fastAndComplicated) {
+            // go to the first position from pa to pa + 9 that passes the pre-check
+            // if no position passes, go forward 10 positions: 9 here and 1 with the pa++ of the loop
+            uint32_t window = precheck_window(premask, pa - m);
+            if (!window) {
+                pa += 9;
+                continue;
+            }
+            pa += __builtin_ctz(window);
+        } else {
+            // old pre-check with unroll optimized at 10 iterations
+            if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
+            pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
+            pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
+            pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
+            pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
+            pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
+            pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
+            pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
+            pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
+            pa++; if (pa[1] > pa[7] && pa[12] > pa[14] && pa[12] > pa[15]) { goto after_pre; }
             continue;
         }
-        pa += __builtin_ctz(window);
+after_pre:
 
         // the jump can move pa to stop or after it
         // do not decode at these positions
