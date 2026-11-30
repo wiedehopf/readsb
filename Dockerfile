@@ -6,7 +6,7 @@ RUN --mount=type=bind,source=.,target=/app/git \
     READSB_BUILD_DIR=$(mktemp -d) && \
     cp -aT /app/git $READSB_BUILD_DIR && \
     cd $READSB_BUILD_DIR && \
-    [[ $(uname -m) == x86_64 ]] && MARCH=" -march=nehalem" || MARCH="" && \
+    [[ $(uname -m) == x86_64 ]] && MARCH=" -march=x86-64-v3" || MARCH="" && \
     make -j$(nproc) RTLSDR=yes OPTIMIZE="-O2 $MARCH" &&\
     mv readsb /usr/local/bin && \
     mv viewadsb /usr/local/bin && \
