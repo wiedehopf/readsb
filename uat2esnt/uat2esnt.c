@@ -713,11 +713,18 @@ static int should_send(struct uat_adsb_mdb *mdb)
 
 static void frame_to_esnt(frame_type_t type, uint8_t *frame, int len, char *p, char *end, float ss)
 {
-    _UNUSED(len);
     *p = '\0';
 
     if (type == UAT_DOWNLINK) {
         struct uat_adsb_mdb mdb;
+
+        // uat_decode_adsb_mdb() decodes the whole payload that the payload type
+        // implies: a short frame (type 0, HDR + SV) has 18 bytes, all other types
+        // need a 34-byte long frame. Drop shorter frames instead of decoding
+        // bytes that were never received.
+        if (len < SHORT_FRAME_DATA_BYTES || (len < LONG_FRAME_DATA_BYTES && (frame[0] >> 3) != 0))
+            return;
+
         uat_decode_adsb_mdb(frame, &mdb);
 
         if (should_send(&mdb)) {
