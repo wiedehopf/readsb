@@ -703,6 +703,7 @@ struct _Modes
     int8_t apiBufferInitDone;
     int apiThreadCount;
     atomic_int apiWorkerCpuMicro;
+    atomic_int aircraftCount; // aircraft currently in the table
     atomic_uint apiRequestCounter;
     atomic_int recentTraceWrites;
     atomic_int fullTraceWrites;
@@ -784,6 +785,7 @@ struct _Modes
     int8_t netReceiverIdPrint;
     int8_t netReceiverIdJson;
     int8_t netIngest;
+    int32_t maxAircraft; // --max-aircraft, 0: no limit
     int8_t readProxy;
     int8_t enableClientsJson;
     int8_t forward_mlat; // forward beast mlat messages to beast output ports
@@ -1321,6 +1323,7 @@ enum {
     OptJsonLocAcc,
     OptJsonGlobeIndex,
     OptAcHashBits,
+    OptMaxAircraft,
     OptJsonTraceInt,
     OptJsonTraceHistOnly,
     OptFullTraceDir,

@@ -37,6 +37,7 @@ void aircraftZeroTail(struct aircraft *a);
 uint32_t aircraftHash(uint32_t addr);
 struct aircraft *aircraftGet(uint32_t addr);
 struct aircraft *aircraftCreate(uint32_t addr);
+int aircraftTableFull(void);
 void freeAircraft(struct aircraft *a);
 
 typedef struct dbEntry {
