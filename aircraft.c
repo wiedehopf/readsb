@@ -225,6 +225,8 @@ struct aircraft *aircraftGet(uint32_t addr) {
 }
 
 void freeAircraft(struct aircraft *a) {
+    atomic_fetch_sub(&Modes.aircraftCount, 1);
+
     if (Modes.quickFree) {
         traceCleanupNoUnlink(a);
         deallocAircraft(a);
@@ -249,6 +251,12 @@ void aircraftZeroTail(struct aircraft *a) {
     memset(&a->zeroStart, 0x0, &a->zeroEnd - &a->zeroStart);
 }
 
+// Every message with a new address creates an aircraft; without a limit, a flood
+// of made-up addresses on an input port grows memory until the process is killed.
+int aircraftTableFull(void) {
+    return Modes.maxAircraft > 0 && atomic_load(&Modes.aircraftCount) >= Modes.maxAircraft;
+}
+
 struct aircraft *aircraftCreate(uint32_t addr) {
     struct aircraft *a = aircraftGet(addr);
     if (a) {
@@ -256,6 +264,7 @@ struct aircraft *aircraftCreate(uint32_t addr) {
         return a;
     }
     a = allocAircraft();
+    atomic_fetch_add(&Modes.aircraftCount, 1);
 
     // Default everything to zero/NULL
     memset(a, 0, sizeof (struct aircraft));

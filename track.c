@@ -2085,7 +2085,7 @@ struct aircraft *trackUpdateFromMessage(struct modesMessage *mm) {
     // Lookup our aircraft or create a new one
     a = aircraftGet(mm->addr);
     if (!a) { // If it's a currently unknown aircraft....
-        if (mm->address_reliable) {
+        if (mm->address_reliable && !aircraftTableFull()) {
             a = aircraftCreate(mm->addr); // ., create a new record for it,
         } else {
             //fprintf(stderr, "%06x: !a && !addressReliable(mm)\n", mm->addr);

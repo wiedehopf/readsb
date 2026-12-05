@@ -179,6 +179,7 @@ static void configSetDefaults(void) {
     Modes.json_interval = 1000;
     Modes.json_location_accuracy = 2;
     Modes.maxRange = 1852 * 450; // 450 nmi default max range
+    Modes.maxAircraft = -1; // set after option parsing
     Modes.nfix_crc = 1;
     Modes.biastee = 0;
     Modes.position_persistence = 4;
@@ -1956,6 +1957,9 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state) {
         case OptJsonTraceInt:
             Modes.json_trace_interval = (int64_t)(1000 * atof(arg));
             break;
+        case OptMaxAircraft:
+            Modes.maxAircraft = imax(0, atoi(arg));
+            break;
         case OptAcHashBits:
             if (atoi(arg) > 24) {
                 Modes.acHashBits = 24;
@@ -2701,6 +2705,11 @@ static void configAfterParse() {
             Modes.json_reliable = 2;
     }
     //fprintf(stderr, "json_reliable: %d\n", Modes.json_reliable);
+
+    if (Modes.maxAircraft < 0) {
+        // aggregators track the whole world, a single receiver only a few thousand aircraft
+        Modes.maxAircraft = Modes.netIngest ? 0 : 100000;
+    }
 
     // check if we can use the user location as a reference
     Modes.userLocationRef = Modes.userLocationValid && Modes.maxRange != 0 && Modes.maxRange < 1852 * 800;

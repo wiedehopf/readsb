@@ -5295,6 +5295,9 @@ static int decodeUatMessage(struct client *c, char *msg, int remote, int64_t now
         if (success) {
             struct aircraft *a = aircraftGet(mm->addr);
             if (!a) { // If it's a currently unknown aircraft....
+                if (aircraftTableFull()) {
+                    return 0;
+                }
                 a = aircraftCreate(mm->addr); // ., create a new record for it,
             }
             // ignore the first UAT message
