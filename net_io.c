@@ -4168,8 +4168,15 @@ float ieee754_binary32_le_to_float(uint8_t *data) {
     return ldexp(sign * ((1 << 23) | raw_significand), raw_exponent - 127 - 23);
 }
 
-static void handle_radarcape_position(float lat, float lon, float alt) {
+static void handle_radarcape_position(struct client *c, float lat, float lon, float alt) {
     if (Modes.netIngest || Modes.netReceiverId) {
+        return;
+    }
+
+    // Anyone who can reach a Beast input port could otherwise set the receiver
+    // location. Only take it from a source readsb connects to itself
+    // (--net-connector, e.g. a Radarcape) or from the local serial device.
+    if (!c->con && !c->serial) {
         return;
     }
 
@@ -4651,7 +4658,7 @@ static int decodeBinMessage(struct client *c, char *p, int remote, int64_t now, 
         lon = ieee754_binary32_le_to_float(msg + 8);
         alt = ieee754_binary32_le_to_float(msg + 12);
 
-        handle_radarcape_position(lat, lon, alt);
+        handle_radarcape_position(c, lat, lon, alt);
         return 0;
     } else if (ch == 'H') {
         decodeHulcMessage(p);
