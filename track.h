@@ -286,7 +286,8 @@ typedef struct stateChunk {
 } stateChunk;
 
 struct cpr_cache {
-  uint32_t cpr_lat;
+  uint32_t cpr_lat : 17;
+  uint32_t cpr_odd : 1;
   uint32_t cpr_lon;
   int64_t ts;
   uint64_t receiverId;

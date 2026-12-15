@@ -335,7 +335,7 @@ static int cpr_duplicate_check(int64_t now, struct aircraft *a, struct modesMess
 
     struct cpr_cache *cpr;
     uint32_t inCache = 0;
-    uint32_t fastId = 0;
+    bool checkFast = Modes.netIngest && mm->client && mm->addrtype == ADDR_ADSB_ICAO_NT && mm->timestamp != MAGIC_UAT_TIMESTAMP;
     uint32_t cpr_lat = mm->cpr_lat;
     uint32_t cpr_lon = mm->cpr_lon;
     uint64_t receiverId = mm->receiverId;
@@ -351,21 +351,16 @@ static int cpr_duplicate_check(int64_t now, struct aircraft *a, struct modesMess
            ) {
             inCache += 1;
         }
+        // A feeder can forward even and odd CPR back to back. Treat a fast
+        // repeat as a duplicate for this aircraft only.
         if (
-                cpr->receiverId == receiverId
+                checkFast
+                && cpr->receiverId == receiverId
+                && cpr->cpr_odd == mm->cpr_odd
                 && now - cpr->ts < 200
            ) {
-            fastId += 1;
+            inCache += 1;
         }
-    }
-    if (fastId && Modes.netIngest && mm->client && mm->addrtype == ADDR_ADSB_ICAO_NT && mm->timestamp != MAGIC_UAT_TIMESTAMP) {
-        struct client *c = mm->client;
-        inCache = 1;
-        char uuid[64]; // needs 36 chars and null byte
-        sprint_uuid(c->receiverId, c->receiverId2, uuid);
-        fprintf(stderr, "GARBAGE due to fast CPR repitition hex: %06x uuid: %s proxy_string: %s\n", a->addr, uuid, c->proxy_string);
-        c->unreasonableRateReset = now + 5 * SECONDS;
-        c->unreasonable_messagerate = 1;
     }
     if (inCache > 0) {
         mm->duplicate = 1;
@@ -378,6 +373,7 @@ static int cpr_duplicate_check(int64_t now, struct aircraft *a, struct modesMess
         cpr = &a->cpr_cache[a->cpr_cache_index];
         cpr->ts = now;
         cpr->cpr_lat = cpr_lat;
+        cpr->cpr_odd = mm->cpr_odd;
         cpr->cpr_lon = cpr_lon;
         cpr->receiverId = receiverId;
 
