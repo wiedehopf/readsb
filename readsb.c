@@ -75,7 +75,8 @@ void setExit(int arg) {
     // Signal to main loop that program is exiting soon, delay depends on cli arguments
     // see main loop for details
 
-    Modes.exitSoon = arg;
+    if (arg > Modes.exitSoon) // never turn an abnormal exit (2) into a normal one (1)
+        Modes.exitSoon = arg;
 
     #ifndef NO_EVENT_FD
     uint64_t one = 1;
@@ -609,7 +610,7 @@ static void *readerEntryPoint(void *arg) {
     if (sdrHasRun()) {
         sdrRun();
         // Wake the main thread (if it's still waiting)
-        if (!Modes.exit)
+        if (!Modes.exitSoon)
             setExit(2); // unexpected exit
     } else {
         struct timespec ts;
