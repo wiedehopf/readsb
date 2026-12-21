@@ -3439,13 +3439,17 @@ int handleHeatmap(int64_t now) {
     if (half_hour == Modes.heatmap_current_interval)
         return 0;
 
-    Modes.heatmap_current_interval = half_hour;
-
     utc.tm_hour = half_hour / 2;
     utc.tm_min = 30 * (half_hour % 2);
     utc.tm_sec = 0;
     int64_t start = 1000 * (int64_t) (timegm(&utc));
     int64_t end = start + 30 * MINUTES;
+
+    // Give buffered trace positions time to commit without shifting the file window.
+    if (now < end + 30 * SECONDS)
+        return 0;
+
+    Modes.heatmap_current_interval = half_hour;
     int64_t num_slices = (int64_t)((30 * MINUTES) / Modes.heatmap_interval);
 
 
