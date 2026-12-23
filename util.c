@@ -1007,6 +1007,7 @@ void destroyZstdFw(zstd_fw_t *fw) {
 
     free((void *) fw->in.src);
     free((void *) fw->out.dst);
+    free(fw->outFile);
     free(fw);
 }
 
@@ -1066,7 +1067,8 @@ void zstdFwStartFile(zstd_fw_t *fw, const char *outFile, int compressionLvl) {
         fprintf(stderr, "ZSTD_initCStream failed: %s\n", ZSTD_getErrorName(res));
     }
 
-    fw->outFile = outFile;
+    free(fw->outFile);
+    fw->outFile = strdup(outFile);
     if (!fw->outFile) {
         fprintf(stderr, "zstdFwStartFile(): outFile null!\n");
     }

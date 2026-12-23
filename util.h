@@ -274,7 +274,7 @@ typedef struct {
     ZSTD_inBuffer in;
     size_t inAlloc;
     ZSTD_outBuffer out;
-    const char *outFile;
+    char *outFile; // own copy, the caller's path may not outlive the file
     int fd;
 } zstd_fw_t;
 
