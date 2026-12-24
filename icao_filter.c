@@ -62,9 +62,25 @@ void icaoFilterDestroy() {
     sfree(icao_filter_b);
 }
 
+// copies the addresses to an empty table with the current size, returns their number
+static uint32_t rehash(uint32_t *table, const uint32_t *old, uint32_t oldBuckets) {
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < oldBuckets; i++) {
+        if (old[i] != EMPTY) {
+            uint32_t h = filterHash(old[i]);
+            while (table[h] != EMPTY)
+                h = (h + 1) & (filterBuckets - 1);
+            table[h] = old[i];
+            count++;
+        }
+    }
+    return count;
+}
+
 static void icaoFilterResize(uint32_t bits) {
     uint32_t oldBuckets = filterBuckets;
     uint32_t *oldActive = icao_filter_active;
+    const uint32_t *oldOther = (icao_filter_active == icao_filter_a) ? icao_filter_b : icao_filter_a;
     uint32_t *oldA = icao_filter_a;
     uint32_t *oldB = icao_filter_b;
 
@@ -80,14 +96,13 @@ static void icaoFilterResize(uint32_t bits) {
     memset(icao_filter_a, 0xFF, filterSize);
     memset(icao_filter_b, 0xFF, filterSize);
 
-    // reset occupied count
-    occupied = 0;
-    icao_filter_active = icao_filter_a;
-    for (uint32_t i = 0; i < oldBuckets; i++) {
-        if (oldActive[i] != EMPTY) {
-            icaoFilterAdd(oldActive[i]);
-        }
+    // Growing: keep the other table too, it has the addresses that were not seen since the last icaoFilterExpire().
+    // Shrinking: icaoFilterExpire() clears it right after this, and it can have more addresses than fit in the new size.
+    if (filterBuckets > oldBuckets) {
+        rehash(icao_filter_b, oldOther, oldBuckets);
     }
+    occupied = rehash(icao_filter_a, oldActive, oldBuckets);
+    icao_filter_active = icao_filter_a;
     sfree(oldA);
     sfree(oldB);
 }
