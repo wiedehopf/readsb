@@ -3548,7 +3548,8 @@ int handleHeatmap(int64_t now) {
 
     free_threadpool_buffer(&passbuffer);
 
-    struct heatEntry *buffer2 = cmalloc(alloc * sizeof(struct heatEntry));
+    // all entries plus one marker for each slice
+    struct heatEntry *buffer2 = cmalloc((len + num_slices) * sizeof(struct heatEntry));
     ssize_t indexSize = num_slices * sizeof(struct heatEntry);
     struct heatEntry *index = cmalloc(indexSize);
 
