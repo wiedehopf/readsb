@@ -120,11 +120,15 @@ void icaoFilterAdd(uint32_t addr) {
         }
     }
     if (icao_filter_active[h] == EMPTY) {
+        // the table doesn't grow past MAXBITS, stop adding before the probe sequences get long
+        if (filterBits >= MAXBITS && occupied >= filterBuckets / 3 * 2) {
+            return;
+        }
         occupied++;
         icao_filter_active[h] = addr;
     }
 
-    if (occupied > filterBuckets / 3 && filterBits < 20) {
+    if (occupied > filterBuckets / 3 && filterBits < MAXBITS) {
         icaoFilterResize(filterBits + 1);
     }
 }
