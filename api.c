@@ -1,6 +1,9 @@
 #include "readsb.h"
 
 static int apiUpdate();
+
+// buffered replies per thread above which no more requests are read
+#define API_THREAD_REPLY_MAX (512 * 1024 * 1024)
 static inline uint32_t hexHash(uint32_t addr, struct apiBuffer *buffer) {
     uint32_t res = addrHash(addr, buffer->hashBits);
     //fprintf(stderr, "%06x -> %06u\n", addr, res);
@@ -838,6 +841,13 @@ static struct char_buffer apiReqBuffer(struct apiThread *thread, struct apiOptio
         //fprintf(stderr, "first 4 bytes: %08x len: %ld\n", *((uint32_t *) cb.buffer), (long) cb.len);
     }
 
+    // the allocation can be much larger than the reply (zstd, filters), but responseBytesBuffered
+    // only counts cb.len: keep an exact copy instead
+    char *exact = cmalloc(cb.len);
+    memcpy(exact, cb.buffer, cb.len);
+    sfree(cb.buffer);
+    cb.buffer = exact;
+
     return cb;
 }
 
@@ -1632,10 +1642,15 @@ static void apiShutdown(struct apiCon *con, struct apiThread *thread, int line, 
     apiCloseCon(con, thread);
 }
 
-static void apiReadRequest(struct apiCon *con, struct apiThread *thread) {
+static void apiReadRequest(struct apiCon *con, struct apiThread *thread, int hangup) {
 
     // delay processing requests until we have more memory
-    if (thread->responseBytesBuffered > 512 * 1024 * 1024) {
+    if (thread->responseBytesBuffered > API_THREAD_REPLY_MAX) {
+        if (hangup) {
+            // the client is gone: close now, this frees its buffered reply
+            apiShutdown(con, thread, __LINE__, 0);
+            return;
+        }
         if (antiSpam(&thread->antiSpam[2], 5 * SECONDS)) {
             fprintf(stderr, "Delaying request processing due to per thread memory limit: 512 MB\n");
         }
@@ -1841,6 +1856,7 @@ static void apiReadRequest(struct apiCon *con, struct apiThread *thread) {
     memcpy(reply.buffer + con->bytesSent, header, hlen);
 
     con->reply = reply;
+    con->lastReset = mstime(); // the time limits count from the start of the reply
     apiSendData(con, thread);
 }
 static void acceptCon(struct apiCon *con, struct apiThread *thread) {
@@ -1997,6 +2013,20 @@ static void *apiThreadEntryPoint(void *arg) {
             thread->requestCount = 0;
         }
 
+        // no new requests are read above the memory limit, don't let clients that
+        // don't read their reply keep it that way
+        if (thread->responseBytesBuffered > API_THREAD_REPLY_MAX && now > thread->next_bounce) {
+            thread->next_bounce = now + 250;
+            for (int j = 0; j < Modes.api_fds_per_thread; j++) {
+                struct apiCon *con = &thread->cons[j];
+                if (con->open && con->reply.len && now - con->lastReset > 5 * SECONDS) {
+                    apiCloseCon(con, thread);
+                }
+            }
+            // events[] can refer to connections closed here, get new ones
+            continue;
+        }
+
         for (int i = 0; i < count; i++) {
             struct epoll_event event = events[i];
             if (event.data.ptr == &Modes.exitNowEventfd)
@@ -2010,7 +2040,7 @@ static void *apiThreadEntryPoint(void *arg) {
 
             if (event.events & (EPOLLERR | EPOLLHUP | EPOLLRDHUP)) {
                 if (con->open) {
-                    apiReadRequest(con, thread);
+                    apiReadRequest(con, thread, 1);
                 } else {
                     apiShutdown(con, thread, __LINE__, 0);
                 }
@@ -2019,7 +2049,7 @@ static void *apiThreadEntryPoint(void *arg) {
 
             if (con->open) {
                 if (event.events & EPOLLIN) {
-                    apiReadRequest(con, thread);
+                    apiReadRequest(con, thread, 0);
                 }
                 if (event.events & EPOLLOUT) {
                     apiSendData(con, thread);
