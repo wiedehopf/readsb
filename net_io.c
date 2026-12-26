@@ -6620,7 +6620,9 @@ void modesNetPeriodicWork(void) {
         }
 
         struct timespec before = threadpool_get_cumulative_thread_time(Modes.decodePool);
+        Modes.decodeTasksRunning = true;
         threadpool_run(Modes.decodePool, tasks, taskCount);
+        Modes.decodeTasksRunning = false;
         struct timespec after = threadpool_get_cumulative_thread_time(Modes.decodePool);
         timespec_add_elapsed(&before, &after, &Modes.stats_current.background_cpu);
     }
@@ -7098,7 +7100,9 @@ static inline int skipMessage(struct modesMessage *mm) {
 
 static void drainMessageBuffer(struct messageBuffer *buf) {
     //fprintf(stderr, "drainMessageBuffer: %d\n", buf->len);
-    if (Modes.decodeThreads < 2) {
+    // Only the decode tasks hold decodeLock. The decode thread calls this too, for the messages of the demodulator
+    // and of serial receivers: no task is running then, and it must not leave decodeLock locked.
+    if (!Modes.decodeTasksRunning) {
         for (int k = 0; k < buf->len; k++) {
             struct modesMessage *mm = &buf->msg[k];
             if (skipMessage(mm)) {

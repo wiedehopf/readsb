@@ -624,6 +624,7 @@ struct _Modes
     pthread_mutex_t decodeLock;
     pthread_mutex_t trackLock;
     pthread_mutex_t outputLock;
+    bool decodeTasksRunning; // the decode tasks run and use the three locks above, the decode thread waits for them
 
     int max_fds;
     int max_fds_api;
