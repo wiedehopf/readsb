@@ -5605,7 +5605,8 @@ static int readAscii(struct client *c, int64_t now, struct messageBuffer *mb) {
             fprintf(stderr, "%s from %s port %s: Bad format, at least one null byte in input data!\n", c->service->descr, c->host, c->port);
         }
     }
-    while (c->som < c->eod && (p = strstr(c->som, c->service->read_sep)) != NULL) { // end of first message if found
+    // with --decode-threads=2 the other thread can close this client while the handler waits for a lock
+    while (c->service && c->som < c->eod && (p = strstr(c->som, c->service->read_sep)) != NULL) { // end of first message if found
         *p = '\0'; // The handler expects null terminated strings
                    // remove \r for strings that still have it at the end
         if (p - 1 > c->som && *(p - 1) == '\r') {
@@ -5626,7 +5627,7 @@ static int readAscii(struct client *c, int64_t now, struct messageBuffer *mb) {
 
 static int readAsterix(struct client *c, int64_t now, struct messageBuffer *mb) {
 
-    while (c->som < c->eod) {
+    while (c->service && c->som < c->eod) {
         if (c->eod - c->som < 3) {
             // incomplete header, wait for more data
             break;
@@ -5680,7 +5681,7 @@ static int readPlanefinder(struct client *c, int64_t now, struct messageBuffer *
     char *end;
 
     // Scan the entire buffer, see if we can find one or more messages.
-    while (c->som < c->eod && ((p = memchr(c->som, DLE, c->eod - c->som)) != NULL)) {
+    while (c->service && c->som < c->eod && ((p = memchr(c->som, DLE, c->eod - c->som)) != NULL)) {
         end = NULL;
 
         // Make sure we didn't jump to a DLE that's in the middle of a message. TBD if we need this
