@@ -1147,7 +1147,6 @@ struct modesMessage
     cpr_type_t cpr_type; // The encoding type used (surface, airborne, coarse TIS-B)
     uint32_t cpr_lat; // Non decoded latitude.
     uint32_t cpr_lon; // Non decoded longitude.
-    uint32_t cpr_nucp; // NUCp/NIC value implied by message type
 
     airground_t airground; // air/ground state
 
