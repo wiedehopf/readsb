@@ -3148,7 +3148,7 @@ static void modesSendAsterixOutput(struct modesMessage *mm, struct net_writer *w
         if (mm->accuracy.nac_v_valid)
             bytes[p] += mm->accuracy.nac_v << 5;
         if (mm->cpr_decoded)
-            bytes[p] |= mm->cpr_nucp << 1;
+            bytes[p] |= (mm->decoded_nic & 0xf) << 1;
         if (mm->accuracy.nic_baro_valid)
             bytes[p + 1] |= mm->accuracy.nic_baro << 7;
         if (mm->accuracy.sil_type != SIL_INVALID)
