@@ -938,10 +938,10 @@ static void decodeESAirborneVelocity(struct modesMessage *mm, int check_imf) {
                 int ns_vel = (ns_raw - 1) * (getbit(me, 25) ? -1 : 1) * ((mm->mesub == 2) ? 4 : 1);
 
                 // Compute velocity and angle from the two speed components
-                mm->gs.v0 = mm->gs.v2 = mm->gs.selected = sqrtf((ns_vel * ns_vel) + (ew_vel * ew_vel) + 0.5);
+                mm->gs.v0 = mm->gs.v2 = mm->gs.selected = sqrtf((float) (ns_vel * ns_vel + ew_vel * ew_vel));
                 mm->gs_valid = 1;
 
-                if (mm->gs.selected > 0) {
+                if (ew_vel || ns_vel) {
                     float ground_track = atan2f(ew_vel, ns_vel) * 180.0f / (float) M_PI;
                     // We don't want negative values but a 0-360 scale
                     if (ground_track < 0)
